@@ -23,17 +23,18 @@ const markerColor: Record<UrgencyLevel, string> = {
 
 export function MapView({ reports }: { reports: Report[] }) {
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
+
+  if (!apiKey) {
+    return null;
+  }
+
   const { isLoaded, loadError } = useJsApiLoader({
     id: "resq-ai-map",
     googleMapsApiKey: apiKey,
   });
 
-  if (!apiKey) {
-    return <div className="panel p-4 text-sm text-red-700">Missing NEXT_PUBLIC_GOOGLE_MAPS_API_KEY in frontend environment.</div>;
-  }
-
   if (loadError) {
-    return <div className="panel p-4 text-sm text-red-700">Failed to load Google Maps API.</div>;
+    return null;
   }
 
   if (!isLoaded) {

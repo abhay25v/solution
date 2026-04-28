@@ -1,10 +1,10 @@
 import json
 import logging
-import mimetypes
 import os
 from typing import Any, Dict
 
 import google.generativeai as genai
+from PIL import Image
 
 from reports.constants import VALID_CATEGORIES, VALID_URGENCY
 
@@ -19,6 +19,13 @@ Extract:
 
 Return ONLY valid JSON.
 """
+
+DEFAULT_FALLBACK_MODELS = ("gemini-1.5-flash-002",)
+DEFAULT_MODEL_PREFERENCES = (
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-flash-latest",
+)
 
 
 def _extract_json(raw_text: str) -> Dict[str, Any]:
@@ -47,6 +54,38 @@ def _normalize_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _model_candidates(primary_model: str) -> list[str]:
+    candidates = [primary_model]
+    fallback_models = os.getenv(
+        "GEMINI_FALLBACK_MODELS",
+        ",".join((*DEFAULT_MODEL_PREFERENCES, *DEFAULT_FALLBACK_MODELS)),
+    )
+    for candidate in fallback_models.split(","):
+        candidate = candidate.strip()
+        if candidate and candidate not in candidates:
+            candidates.append(candidate)
+    return candidates
+
+
+def _supported_model_names() -> set[str]:
+    return {
+        model.name.removeprefix("models/")
+        for model in genai.list_models()
+        if "generateContent" in getattr(model, "supported_generation_methods", [])
+    }
+
+
+def _resolve_model_name(preferred_models: list[str]) -> str:
+    supported_models = _supported_model_names()
+    for candidate in preferred_models:
+        if candidate in supported_models:
+            return candidate
+    raise RuntimeError(
+        "No supported Gemini generateContent model was found for this API key. "
+        "Check the available models in Google AI Studio."
+    )
+
+
 def process_image_with_gemini(image_path: str) -> Dict[str, Any]:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     model_name = os.getenv("GEMINI_MODEL", "gemini-1.5-pro").strip()
@@ -55,26 +94,18 @@ def process_image_with_gemini(image_path: str) -> Dict[str, Any]:
         raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
 
     genai.configure(api_key=api_key)
-    model = genai.GenerativeModel(model_name=model_name)
+
+    model_name = _resolve_model_name(_model_candidates(model_name))
 
     try:
-        mime_type, _ = mimetypes.guess_type(image_path)
-        if not mime_type or not mime_type.startswith("image/"):
-            mime_type = "image/jpeg"
+        model = genai.GenerativeModel(model_name=model_name)
 
-        with open(image_path, "rb") as image_file:
-            image_bytes = image_file.read()
-
-        response = model.generate_content(
-            [
-                PROMPT,
-                {
-                    "mime_type": mime_type,
-                    "data": image_bytes,
-                },
-            ],
-            generation_config={"temperature": 0.1, "response_mime_type": "application/json"},
-        )
+        with Image.open(image_path) as image:
+            image.load()
+            response = model.generate_content(
+                [PROMPT, image],
+                generation_config={"temperature": 0.1, "response_mime_type": "application/json"},
+            )
 
         if not response.text:
             raise RuntimeError("Gemini returned an empty response.")
@@ -85,5 +116,5 @@ def process_image_with_gemini(image_path: str) -> Dict[str, Any]:
         logger.exception("Gemini response was not valid JSON")
         raise RuntimeError("Gemini returned invalid JSON.") from exc
     except Exception as exc:
-        logger.exception("Failed to process image with Gemini")
-        raise RuntimeError("Gemini processing failed.") from exc
+        logger.exception("Failed to process image with Gemini using model %s", model_name)
+        raise RuntimeError(f"Gemini processing failed: {exc}") from exc
