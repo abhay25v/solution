@@ -1,0 +1,18 @@
+# Render service definition for the Django backend
+# When creating the service in Render: set the "Root Directory" to `backend`.
+services:
+  - type: web
+    name: resq-ai-backend
+    env: python
+    region: oregon
+    plan: starter
+    # Build command will run on Render during deploy
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn resq_ai_backend.wsgi:application --bind 0.0.0.0:$PORT
+    # Environment variables must be configured in the Render dashboard (do not store secrets here).
+    # Important: ensure FIREBASE_PRIVATE_KEY preserves newlines when you paste it into Render's env.
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: resq_ai_backend.settings
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
